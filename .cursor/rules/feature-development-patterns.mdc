@@ -1,0 +1,157 @@
+---
+description: Best practices for new features — follow homework reference patterns for UI, API, server/client layers, types, and edge functions
+alwaysApply: true
+---
+
+# Feature Development Patterns
+
+When creating or extending a feature, mirror the **Homework** reference implementation. Do not invent new architecture unless the feature truly requires it.
+
+## Reference Files
+
+| Layer | Reference |
+|-------|-----------|
+| Server page | `src/app/(protected)/homework/page.tsx` |
+| Client page shell | `src/app/(protected)/homework/HomeworkClientContent.tsx` |
+| UI components | `src/components/homework/homework-tasks.tsx`, `homework-accordion.tsx` |
+| API routes | `src/app/api/homework/route.ts`, `src/app/api/notes/` |
+| Server functions | `src/lib/server/homework.ts` |
+| Client API functions | `src/lib/api/homework.ts` |
+| Edge functions | `supabase/functions/daily-homework-digest/` |
+| Shared types | `src/types/index.ts` |
+
+## File Layout
+
+```
+src/app/(protected)/{feature}/
+  page.tsx                    # Server Component — auth + data fetch
+  {Feature}ClientContent.tsx  # 'use client' — interactivity + realtime
+
+src/components/{feature}/     # Presentational / feature UI components
+
+src/app/api/{feature}/
+  route.ts                    # GET / POST collection
+  [id]/route.ts               # GET / PUT / DELETE by id
+  {sub-resource}/route.ts     # Nested routes as needed
+
+src/lib/server/{feature}.ts   # Supabase queries, business logic (*Server suffix)
+src/lib/api/{feature}.ts      # Client-side fetch wrappers (calls /api/{feature})
+
+supabase/functions/{name}/    # Deno edge functions (index.ts, deno.json)
+```
+
+## Server Page (`page.tsx`)
+
+- Set `export const dynamic = 'force-dynamic'`
+- Authenticate with `requireAuth()` from `@/lib/server/auth`
+- Fetch data via `@/lib/server/{feature}` functions (never call Supabase directly in the page)
+- Use `Promise.all` for independent fetches
+- Wrap client content in `ErrorBoundary` + `Suspense` with a colocated loading component
+- Pass fetched data as typed `initial*` props to the client shell
+
+## Client Shell (`{Feature}ClientContent.tsx`)
+
+- Start with `'use client'`
+- Define a props interface using types from `@/types/index`
+- Import mutations/reads from `@/lib/api/{feature}` — never fetch API routes inline
+- Compose feature components from `@/components/{feature}/`
+- Use shadcn/ui primitives from `@/components/ui/`
+
+## UI Components (`src/components/{feature}/`)
+
+- Typed props interfaces; extend base types when needed (e.g. `HomeworkWithSession`)
+- Import entity types from `@/types/index`
+- Call `@/lib/api/{feature}` for create/update/delete; receive data via props from parent
+- Keep components focused — split large views into accordion, table, dialog sub-components
+
+## API Routes (`src/app/api/{feature}/`)
+
+Match existing route structure exactly:
+
+```typescript
+import { NextResponse, NextRequest } from 'next/server';
+import { requireAuth } from '@/lib/server/auth';
+import { getAllXServer, createXServer } from '@/lib/server/{feature}';
+import { withRequestTimeout } from '@/lib/utils/api-request-handler';
+
+// GET /api/{feature} - description
+export async function GET(request: NextRequest) {
+  return withRequestTimeout(request, async (signal) => {
+    try {
+      const user = await requireAuth();
+      if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      if (signal.aborted) return NextResponse.json({ error: 'Request cancelled' }, { status: 408 });
+      const data = await getAllXServer(user.id);
+      return NextResponse.json(data);
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') throw error;
+      console.error('Error in GET /api/{feature}:', error);
+      return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    }
+  });
+}
+```
+
+- Always wrap handlers in `withRequestTimeout`
+- Delegate DB/business logic to `@/lib/server/{feature}` — routes are thin auth + validation + response
+- Use `requireAuth`, `requireAdminOrFeature`, or `hasAdminFeatureWriteAccess` as appropriate
+- Dynamic routes: `{ params }: { params: Promise<{ id: string }> }`, await params before use
+- Validate required fields; return `{ error: string }` with correct HTTP status (400, 401, 404, 500)
+- Re-throw `AbortError` so the timeout wrapper returns 408
+
+## Server Functions (`src/lib/server/{feature}.ts`)
+
+- Use `createClient()` from `@/utils/supabase/server`
+- Function names end with `Server` (e.g. `getAllHomeworkServer`, `createNoteServer`)
+- Import entity types from `@/types`; export create/update payload types here when route-specific
+- Export `const` arrays with `as const` for enum-like values; derive union types from them
+
+## Client API Functions (`src/lib/api/{feature}.ts`)
+
+- `fetch('/api/{feature}', { credentials: 'include', cache: 'no-store' })` for reads
+- POST/PUT/DELETE: set `Content-Type: application/json`, pass typed body
+- Parse responses with type assertions — never use `any`:
+
+```typescript
+const data = (await response.json().catch(() => ({}))) as unknown;
+if (!response.ok) {
+  const msg = typeof data === 'object' && data && 'error' in data
+    ? String((data as { error: unknown }).error)
+    : 'Failed to fetch';
+  throw new Error(msg);
+}
+```
+
+- Explicit return types on exported functions (e.g. `Promise<Homework[]>`)
+
+## Types (`src/types/index.ts`)
+
+- Add `interface` for DB entities and `New{Entity}` / `{Entity}Create` for inserts
+- Co-locate related types (configs, notification metadata) near the entity
+- Use `Record<string, unknown>` or specific interfaces instead of `any`
+- Import these types everywhere — do not duplicate inline type definitions for the same entity
+
+## Edge Functions (`supabase/functions/{name}/`)
+
+- Follow `daily-homework-digest`: `index.ts`, `deno.json`, CORS headers
+- Reuse shared logic from `supabase/functions/_shared/`
+- Define typed interfaces for DB row shapes; avoid `any[]` in helpers
+- Use `createClient` with service role env vars; handle OPTIONS for CORS preflight
+
+## Type Safety (mandatory)
+
+- **Never use `any`** — use proper interfaces, `unknown` + narrowing, or `Pick`/`Omit`/`Record`
+- Type all function params, return values, props, and API payloads
+- Use `(typeof VALUES)[number]` for const-array unions
+- When Supabase returns joined data, define an explicit interface for the shape
+
+## Checklist for New Features
+
+1. Types in `src/types/index.ts`
+2. Server functions in `src/lib/server/{feature}.ts`
+3. API routes in `src/app/api/{feature}/`
+4. Client API in `src/lib/api/{feature}.ts`
+5. UI components in `src/components/{feature}/`
+6. Server page + client shell in `src/app/(protected)/{feature}/`
+7. Edge function in `supabase/functions/` if background/cron work is needed
+8. Update feature docs (see Documentation-of-features rule)

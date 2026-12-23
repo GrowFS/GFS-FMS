@@ -1,0 +1,92 @@
+---
+description: Use shadcn/ui and Magic UI components for all UI — reuse installed components or install via MCP/CLI
+globs: src/**/*.{tsx,jsx}
+alwaysApply: false
+---
+
+# shadcn / Magic UI Components
+
+When building or updating UI, **compose from shadcn/ui and Magic UI** — never hand-roll buttons, dialogs, forms, or styled divs when a registry component exists.
+
+Detailed patterns: repo-root `components.json` (aliases, style `base-nova`, registries), `docs/architecture/module-structure.md` (`src/components/ui/`), and [shadcn/ui docs](https://ui.shadcn.com).
+
+## Priority Order
+
+1. **Reuse installed components** from `@/components/ui/` (see list below)
+2. **Search registries** via MCP (Magic UI) or shadcn CLI before writing custom markup
+3. **Install missing components** with shadcn CLI (get command from CLI search/docs)
+4. **Ask user confirmation** before running any MCP tool or CLI install command
+
+## Installed shadcn Components (GFS-FMS)
+
+`avatar`, `badge`, `button`, `card`, `collapsible`, `dialog`, `dropdown-menu`, `input`, `label`, `scroll-area`, `separator`, `sheet`, `sidebar`, `skeleton`, `sonner`, `table`, `textarea`, `tooltip`
+
+Add others via shadcn CLI before importing. Magic UI blocks live under `@/components/ui/` when installed.
+
+Import path: `@/components/ui/{component}` — never import uninstalled components.
+
+## MCP Workflow (confirm with user first)
+
+### shadcn (CLI — GFS-FMS has no shadcn MCP server)
+
+This project does not configure a shadcn MCP namespace in Cursor. Use the local `shadcn` dependency and CLI:
+
+| Step | Command |
+|------|---------|
+| Search components | `npx shadcn@latest search @shadcn -q "dialog"` |
+| View docs | `npx shadcn@latest docs button` |
+| Add component | `npx shadcn@latest add button dialog` |
+
+Config and paths: `components.json` (`@/components/ui`, `@/lib/utils`).
+
+### Magic UI MCP (`user-@magicuidesign/mcp`)
+
+| Step | Tool |
+|------|------|
+| Search | `searchRegistryItems` |
+| Browse | `listRegistryItems` |
+| Details | `getRegistryItem` |
+
+Install Magic UI via CLI after adding `@magicui` to `components.json` `registries` if needed: `npx shadcn@latest add @magicui/{name}`.
+
+## CLI (after user confirms)
+
+```bash
+npx shadcn@latest add button dialog          # @shadcn
+npx shadcn@latest add @magicui/shimmer-button # @magicui (registry in components.json)
+npx shadcn@latest search @shadcn -q "sidebar"
+npx shadcn@latest docs button                # fetch docs before using
+```
+
+After adding: read generated files, fix imports/aliases (`components.json`), verify composition per shadcn docs and existing UI in `src/components/ui/`.
+
+## Composition Rules (summary)
+
+- **Forms**: `FieldGroup` + `Field` — not raw `div` + `Label`
+- **Spacing**: `flex` + `gap-*` — not `space-x-*` / `space-y-*`
+- **Colors**: semantic tokens (`bg-primary`, `text-muted-foreground`) — not raw `bg-blue-500`
+- **Overlays**: always include `DialogTitle` / `SheetTitle` (use `sr-only` if hidden)
+- **Feedback**: `sonner` toast, `Alert`, `Skeleton`, `Badge` — not custom divs
+- **Icons**: `lucide-react`; in `Button` use `data-icon="inline-start"` — no manual `size-4`
+- **Variants first**: `variant="outline"`, `size="sm"` before custom `className` styling
+- **`className` for layout only** — use `cn()` for conditional classes
+
+## Component Selection
+
+| Need | Use |
+|------|-----|
+| Actions | `Button` |
+| Forms | `Field`, `Input`, `Select`, `Checkbox`, `Switch`, `Textarea` |
+| Data | `Table`, `Card`, `Badge` |
+| Overlays | `Dialog`, `Sheet`, `AlertDialog`, `Popover` |
+| Navigation | `Sidebar`, `Tabs`, `Pagination` |
+| Effects / motion | Magic UI (`@magicui/*`) |
+| Empty / loading | `Skeleton`, Magic UI or shadcn `Empty` if installed |
+
+## Do Not
+
+- Build custom styled buttons, modals, toasts, or form layouts from scratch
+- Import components not yet added to the project
+- Run MCP or `npx shadcn@latest add` without user confirmation
+- Use `--overwrite` on existing components without explicit user approval
+- Guess registry — use `@shadcn` or `@magicui` explicitly

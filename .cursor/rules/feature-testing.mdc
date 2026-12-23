@@ -1,0 +1,93 @@
+---
+description: Add unit, integration, and Playwright E2E tests when creating or updating features
+alwaysApply: true
+---
+
+# Feature Testing Requirements
+
+When creating or updating a feature, add tests at all three layers. Mirror the **Queries** reference implementation.
+
+## Reference Files
+
+| Layer | Reference | Run command |
+|-------|-----------|-------------|
+| Unit (server lib) | `src/lib/server/queries.test.ts` | `npm run test:run` |
+| Integration (API route) | `src/app/api/queries/route.integration.test.ts` | `npm run test:run` |
+| E2E (Playwright) | `e2e/query.spec.ts`, `e2e/auth-helpers.ts` | `npm run test:e2e` |
+| Playwright config | `playwright.config.ts` | — |
+
+## What to Add per Feature Change
+
+| Change | Required tests |
+|--------|----------------|
+| New/updated `@/lib/server/{feature}.ts` functions | `src/lib/server/{feature}.test.ts` |
+| New/updated API route handlers | `src/app/api/{feature}/route.integration.test.ts` (or `[id]/route.integration.test.ts`) |
+| New/updated user-facing page or critical flow | `e2e/{feature}.spec.ts` |
+
+Update existing test files when modifying covered code — do not leave broken or missing coverage.
+
+---
+
+## Unit Tests (`src/lib/server/{feature}.test.ts`)
+
+- Co-locate next to the server module; Vitest picks up `src/**/*.test.ts`
+- Import from `vitest`: `describe`, `it`, `expect`, `vi`, `beforeEach`
+- Import entity types from `@/types` — never use `any`
+- Mock Supabase via `@/utils/supabase/server`:
+
+```typescript
+vi.mock('@/utils/supabase/server', () => ({
+  createClient: vi.fn(async () => ({ from: fromMock })),
+}));
+```
+
+- Use a `makeSupabaseChain({ data, error })` helper that supports chaining + `await` / `.single()`
+- Queue responses in `beforeEach` when a function calls `from()` multiple times
+- Cover: happy path, DB error throws, edge cases (empty results, dedup, sorting)
+- Suppress `console.error` with `vi.spyOn(...).mockImplementation(() => {})` in error tests; restore in `finally`
+
+---
+
+## Integration Tests (`route.integration.test.ts`)
+
+- Place beside the route file (e.g. `src/app/api/queries/route.integration.test.ts`)
+- Add `@vitest-environment node` at the top (NextRequest needs Node, not jsdom)
+- Import handlers directly: `import { GET, POST } from './route'`
+- Use `vi.hoisted()` for mocks; mock `@/lib/server/auth` and either server functions or Supabase
+- Build requests with `new NextRequest('http://localhost/api/{feature}', { method, body })`
+
+**Minimum cases per handler:**
+- `401` when `requireAuth` returns null
+- `400` for missing/invalid body fields
+- `200` with correct JSON on success
+- `500` when server function or DB throws
+
+Assert status, response body shape, and that auth/server mocks were called.
+
+---
+
+## E2E Tests (`e2e/{feature}.spec.ts`)
+
+- One spec file per major user flow; reuse `e2e/auth-helpers.ts` for login
+- Skip gracefully when credentials missing:
+
+```typescript
+test.skip(!email || !password, 'Set E2E_USER_EMAIL and E2E_USER_PASSWORD');
+```
+
+- Use role-based selectors (`getByRole`, `getByLabel`) over brittle CSS
+- Use unique markers (`e2e-{feature}-${Date.now()}`) for created data
+- Assert API responses with `page.waitForResponse()` where mutations occur
+- Set `test.setTimeout(120_000)` for login + create flows
+- Env vars loaded via `playwright.config.ts` (`E2E_USER_EMAIL`, `E2E_USER_PASSWORD`, `E2E_BASE_URL`)
+
+Update `e2e/README.md` spec table when adding new E2E files.
+
+---
+
+## Checklist
+
+1. Unit tests for new/changed `*Server` functions
+2. Integration tests for new/changed API route handlers
+3. E2E spec for primary create/read/update user journey (when UI exists)
+4. All tests pass: `npm run test:run` and `npm run test:e2e`
